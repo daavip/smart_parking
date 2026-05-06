@@ -1,0 +1,426 @@
+{
+  "openapi": "3.0.3",
+  "info": {
+    "title": "Smart Parking Campus API",
+    "description": "API REST do Estacionamento Inteligente — Campus com 3 setores (A, B, C), 30 vagas cada.\n\nFuncionalidades:\n- Mapa de vagas em tempo real\n- Estatísticas de ocupação por setor\n- Relatórios de rotatividade\n- Detecção de incidentes (sensores travados, flapping)\n- Recomendações automáticas quando setor lotado (≥90%)\n- Injeção de falhas para teste",
+    "version": "1.0.0",
+    "contact": { "name": "Smart Parking Team" }
+  },
+  "servers": [
+    { "url": "http://localhost:3000", "description": "Backend (API + Dashboard)" },
+    { "url": "http://localhost:3001", "description": "Simulador (Fault Injection)" }
+  ],
+  "tags": [
+    { "name": "Map", "description": "Mapa completo do campus" },
+    { "name": "Sectors", "description": "Consultas por setor" },
+    { "name": "Reports", "description": "Relatórios e métricas" },
+    { "name": "Incidents", "description": "Incidentes detectados" },
+    { "name": "Recommendations", "description": "Recomendações de setor alternativo" },
+    { "name": "Simulator", "description": "Status e controle do simulador" },
+    { "name": "System", "description": "Health check e status" }
+  ],
+  "paths": {
+    "/api/v1/map": {
+      "get": {
+        "tags": ["Map"],
+        "summary": "Mapa atual do campus",
+        "description": "Retorna todos os setores, vagas e seus estados atuais.",
+        "operationId": "getMap",
+        "responses": {
+          "200": {
+            "description": "Mapa do campus",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "campus": { "type": "string", "example": "Smart Parking Campus" },
+                    "totalSpots": { "type": "integer", "example": 90 },
+                    "sectors": {
+                      "type": "array",
+                      "items": { "$ref": "#/components/schemas/SectorWithSpots" }
+                    },
+                    "ts": { "type": "string", "format": "date-time" }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/sectors": {
+      "get": {
+        "tags": ["Sectors"],
+        "summary": "Estatísticas de todos os setores",
+        "description": "Retorna occupiedCount, freeCount e occupancyRate por setor.",
+        "operationId": "getSectors",
+        "responses": {
+          "200": {
+            "description": "Lista de setores com estatísticas",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": { "$ref": "#/components/schemas/SectorStats" }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/sectors/{sectorId}/spots": {
+      "get": {
+        "tags": ["Sectors"],
+        "summary": "Vagas de um setor",
+        "operationId": "getSectorSpots",
+        "parameters": [
+          { "name": "sectorId", "in": "path", "required": true, "schema": { "type": "string", "enum": ["A", "B", "C"] } }
+        ],
+        "responses": {
+          "200": {
+            "description": "Lista de vagas do setor",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "sectorId": { "type": "string" },
+                    "totalSpots": { "type": "integer" },
+                    "spots": { "type": "array", "items": { "$ref": "#/components/schemas/Spot" } }
+                  }
+                }
+              }
+            }
+          },
+          "404": { "description": "Setor não encontrado" }
+        }
+      }
+    },
+    "/api/v1/sectors/{sectorId}/free-spots": {
+      "get": {
+        "tags": ["Sectors"],
+        "summary": "Vagas livres de um setor",
+        "operationId": "getFreeSpotsInSector",
+        "parameters": [
+          { "name": "sectorId", "in": "path", "required": true, "schema": { "type": "string", "enum": ["A", "B", "C"] } },
+          { "name": "limit", "in": "query", "required": false, "schema": { "type": "integer", "default": 10 }, "description": "Quantidade máxima de vagas retornadas" }
+        ],
+        "responses": {
+          "200": {
+            "description": "Vagas livres",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "sectorId": { "type": "string" },
+                    "freeCount": { "type": "integer" },
+                    "limit": { "type": "integer" },
+                    "spots": { "type": "array", "items": { "$ref": "#/components/schemas/Spot" } }
+                  }
+                }
+              }
+            }
+          },
+          "404": { "description": "Setor não encontrado" }
+        }
+      }
+    },
+    "/api/v1/reports/turnover": {
+      "get": {
+        "tags": ["Reports"],
+        "summary": "Taxa de rotatividade",
+        "description": "Número de transições FREE→OCCUPIED (veículos atendidos) por período.",
+        "operationId": "getTurnover",
+        "parameters": [
+          { "name": "sectorId", "in": "query", "required": false, "schema": { "type": "string", "enum": ["A", "B", "C"] } },
+          { "name": "from", "in": "query", "required": false, "schema": { "type": "string", "format": "date-time" }, "description": "Início do período (ISO 8601)" },
+          { "name": "to", "in": "query", "required": false, "schema": { "type": "string", "format": "date-time" }, "description": "Fim do período (ISO 8601)" }
+        ],
+        "responses": {
+          "200": {
+            "description": "Relatório de rotatividade",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "sectorId": { "type": "string" },
+                    "from": { "type": "string" },
+                    "to": { "type": "string" },
+                    "turnover": { "type": "integer" },
+                    "description": { "type": "string" }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/incidents": {
+      "get": {
+        "tags": ["Incidents"],
+        "summary": "Incidentes detectados",
+        "description": "Retorna incidentes (STUCK_OCCUPIED, STUCK_FREE, FLAPPING), filtráveis por status.",
+        "operationId": "getIncidents",
+        "parameters": [
+          { "name": "status", "in": "query", "required": false, "schema": { "type": "string", "enum": ["open", "closed"] }, "description": "Filtrar por status" }
+        ],
+        "responses": {
+          "200": {
+            "description": "Lista de incidentes",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "count": { "type": "integer" },
+                    "status": { "type": "string" },
+                    "incidents": { "type": "array", "items": { "$ref": "#/components/schemas/Incident" } }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/incidents/{id}/close": {
+      "patch": {
+        "tags": ["Incidents"],
+        "summary": "Fechar um incidente",
+        "description": "Fecha um incidente específico pelo ID.",
+        "operationId": "closeIncident",
+        "parameters": [
+          { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" }, "description": "ID do incidente" }
+        ],
+        "responses": {
+          "200": { "description": "Incidente fechado com sucesso" },
+          "500": { "description": "Erro interno" }
+        }
+      }
+    },
+    "/api/v1/incidents/close-all": {
+      "post": {
+        "tags": ["Incidents"],
+        "summary": "Fechar todos os incidentes abertos",
+        "description": "Fecha todos os incidentes com status 'open' de uma vez.",
+        "operationId": "closeAllIncidents",
+        "responses": {
+          "200": {
+            "description": "Incidentes fechados",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "message": { "type": "string" },
+                    "closedCount": { "type": "integer" },
+                    "tsClose": { "type": "string", "format": "date-time" }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/recommendation": {
+      "get": {
+        "tags": ["Recommendations"],
+        "summary": "Recomendação de setor alternativo",
+        "description": "Quando um setor está cheio (≥90%), sugere o setor com mais vagas livres.",
+        "operationId": "getRecommendation",
+        "parameters": [
+          { "name": "fromSector", "in": "query", "required": true, "schema": { "type": "string", "enum": ["A", "B", "C"] } }
+        ],
+        "responses": {
+          "200": {
+            "description": "Recomendação gerada",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "current": { "$ref": "#/components/schemas/Recommendation" },
+                    "lastLogged": { "$ref": "#/components/schemas/Recommendation" }
+                  }
+                }
+              }
+            }
+          },
+          "400": { "description": "fromSector é obrigatório" },
+          "404": { "description": "Setor não encontrado" }
+        }
+      }
+    },
+    "/api/v1/simulator/status": {
+      "get": {
+        "tags": ["Simulator"],
+        "summary": "Status do simulador",
+        "description": "Retorna horário simulado, contadores e falhas ativas (proxy para o simulador na porta 3001).",
+        "operationId": "getSimulatorStatus",
+        "responses": {
+          "200": {
+            "description": "Status do simulador",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/SimulatorStatus" }
+              }
+            }
+          },
+          "502": { "description": "Simulador não disponível" }
+        }
+      }
+    },
+    "/api/v1/simulator/faults": {
+      "get": {
+        "tags": ["Simulator"],
+        "summary": "Listar falhas ativas",
+        "description": "Retorna todas as falhas injetadas atualmente no simulador.",
+        "operationId": "getFaults",
+        "responses": {
+          "200": { "description": "Lista de falhas ativas" }
+        }
+      },
+      "post": {
+        "tags": ["Simulator"],
+        "summary": "Injetar falha",
+        "description": "Injeta uma falha em um sensor específico.",
+        "operationId": "injectFault",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": ["spotId", "type"],
+                "properties": {
+                  "spotId": { "type": "string", "example": "A-05", "description": "ID da vaga (ex: A-05, B-12, C-30)" },
+                  "type": { "type": "string", "enum": ["stuck_occupied", "stuck_free", "flapping"], "description": "Tipo de falha" }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": { "description": "Falha injetada com sucesso" },
+          "400": { "description": "Parâmetros inválidos" },
+          "404": { "description": "Vaga não encontrada" }
+        }
+      }
+    },
+    "/api/v1/simulator/faults/{spotId}": {
+      "delete": {
+        "tags": ["Simulator"],
+        "summary": "Remover falha",
+        "description": "Remove a falha ativa de um sensor específico.",
+        "operationId": "removeFault",
+        "parameters": [
+          { "name": "spotId", "in": "path", "required": true, "schema": { "type": "string" }, "description": "ID da vaga" }
+        ],
+        "responses": {
+          "200": { "description": "Falha removida" },
+          "404": { "description": "Nenhuma falha ativa nesta vaga" }
+        }
+      }
+    },
+    "/api/v1/health": {
+      "get": {
+        "tags": ["System"],
+        "summary": "Health check",
+        "operationId": "healthCheck",
+        "responses": {
+          "200": {
+            "description": "Status do sistema",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "status": { "type": "string", "example": "ok" },
+                    "uptime": { "type": "number" },
+                    "ts": { "type": "string", "format": "date-time" }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "schemas": {
+      "Spot": {
+        "type": "object",
+        "properties": {
+          "spotId": { "type": "string", "example": "A-07" },
+          "sectorId": { "type": "string", "example": "A" },
+          "currentState": { "type": "string", "enum": ["FREE", "OCCUPIED"] },
+          "lastChangeTs": { "type": "string", "format": "date-time", "nullable": true },
+          "lastEventId": { "type": "string", "nullable": true }
+        }
+      },
+      "SectorStats": {
+        "type": "object",
+        "properties": {
+          "sectorId": { "type": "string" },
+          "totalSpots": { "type": "integer", "example": 30 },
+          "occupiedCount": { "type": "integer" },
+          "freeCount": { "type": "integer" },
+          "occupancyRate": { "type": "number", "example": 0.8333 },
+          "lastUpdateTs": { "type": "string", "format": "date-time" }
+        }
+      },
+      "SectorWithSpots": {
+        "type": "object",
+        "properties": {
+          "sectorId": { "type": "string" },
+          "totalSpots": { "type": "integer" },
+          "occupiedCount": { "type": "integer" },
+          "freeCount": { "type": "integer" },
+          "occupancyRate": { "type": "number" },
+          "spots": { "type": "array", "items": { "$ref": "#/components/schemas/Spot" } }
+        }
+      },
+      "Incident": {
+        "type": "object",
+        "properties": {
+          "id": { "type": "string", "format": "uuid" },
+          "tsOpen": { "type": "string", "format": "date-time" },
+          "tsClose": { "type": "string", "format": "date-time", "nullable": true },
+          "type": { "type": "string", "enum": ["STUCK_OCCUPIED", "STUCK_FREE", "FLAPPING"] },
+          "severity": { "type": "string", "enum": ["WARNING", "HIGH"] },
+          "sectorId": { "type": "string" },
+          "spotId": { "type": "string" },
+          "evidenceJson": { "type": "object", "nullable": true },
+          "status": { "type": "string", "enum": ["open", "closed"] }
+        }
+      },
+      "Recommendation": {
+        "type": "object",
+        "properties": {
+          "fromSector": { "type": "string" },
+          "recommendedSector": { "type": "string", "nullable": true },
+          "reason": { "type": "string" },
+          "ts": { "type": "string", "format": "date-time" }
+        }
+      },
+      "SimulatorStatus": {
+        "type": "object",
+        "properties": {
+          "simulatedTime": { "type": "string", "format": "date-time" },
+          "tickCount": { "type": "integer" },
+          "totalOccupied": { "type": "integer" },
+          "totalFree": { "type": "integer" },
+          "sectorStats": { "type": "object" },
+          "activeFaults": { "type": "integer" }
+        }
+      }
+    }
+  }
+}
